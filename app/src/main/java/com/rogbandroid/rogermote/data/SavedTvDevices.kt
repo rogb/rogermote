@@ -12,6 +12,7 @@ internal object SavedTvDevices {
                 put("modelName", device.modelName)
                 put("uniqueId", device.uniqueId)
                 put("alias", device.alias)
+                put("macAddress", device.macAddress)
             })
         }
     }.toString()
@@ -28,6 +29,7 @@ internal object SavedTvDevices {
                     modelName = entry.optionalString("modelName"),
                     uniqueId = entry.optionalString("uniqueId"),
                     alias = entry.optionalString("alias").orEmpty(),
+                    macAddress = entry.optionalString("macAddress").orEmpty(),
                 ))
             }
         }
@@ -48,6 +50,7 @@ internal object SavedTvDevices {
                     modelName = device.modelName?.takeIf { it.isNotBlank() } ?: previous.modelName,
                     uniqueId = device.uniqueId?.takeIf { it.isNotBlank() } ?: previous.uniqueId,
                     alias = previous.alias,
+                    macAddress = previous.macAddress,
                 )
             }
         }

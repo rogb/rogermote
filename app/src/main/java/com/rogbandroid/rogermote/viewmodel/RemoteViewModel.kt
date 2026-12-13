@@ -9,10 +9,13 @@ import com.rogbandroid.rogermote.data.TvPreferences
 import com.rogbandroid.rogermote.data.SavedTvDevices
 import com.rogbandroid.rogermote.data.TvDevice
 import com.rogbandroid.rogermote.data.TvApplication
+import com.rogbandroid.rogermote.data.isValidMacAddress
 import com.rogbandroid.rogermote.discovery.SamsungSsdpDiscovery
 import com.rogbandroid.rogermote.tv.ConnectionState
+import com.rogbandroid.rogermote.tv.displayText
 import com.rogbandroid.rogermote.tv.RemoteCommand
 import com.rogbandroid.rogermote.tv.TvRemoteClient
+import com.rogbandroid.rogermote.tv.WakeOnLan
 import com.rogbandroid.rogermote.tv.samsung.KeystoreSamsungTokenStore
 import com.rogbandroid.rogermote.tv.samsung.SamsungRemoteClient
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +25,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
     private val tvPreferences = TvPreferences(application.applicationContext)
@@ -42,6 +49,43 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         ),
     )
     private var reconnectJob: Job? = null
+    private var powerOffJob: Job? = null
+
+    fun powerOffTv(device: TvDevice) {
+        if (powerOffJob?.isActive == true || mutableUiState.value.isConnectionInProgress) return
+        val state = mutableUiState.value
+        if (state.isConnected && state.ipAddress == device.ipAddress) {
+            remoteClient.sendCommand(RemoteCommand.PowerOff)
+            return
+        }
+        powerOffJob = viewModelScope.launch {
+            mutableUiState.update { it.copy(poweringOffAddress = device.ipAddress, discoveryError = null) }
+            val client = SamsungRemoteClient(tokenStore)
+            try {
+                client.connect(device.ipAddress)
+                val result = withTimeoutOrNull(45_000L) {
+                    client.connectionState.first {
+                        it == ConnectionState.Connected || it == ConnectionState.AuthorizationRejected ||
+                            it is ConnectionState.ConnectionFailed
+                    }
+                }
+                if (result == ConnectionState.Connected) {
+                    client.sendCommand(RemoteCommand.PowerOff)
+                    delay(500)
+                    mutableUiState.update { it.copy(onlineTvAddresses = it.onlineTvAddresses - device.ipAddress) }
+                } else {
+                    mutableUiState.update { it.copy(discoveryError = "Could not power off ${device.alias.ifBlank { device.friendlyName }}: ${result?.displayText() ?: "connection timed out"}") }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableUiState.update { it.copy(discoveryError = "Could not connect to the TV to power it off.") }
+            } finally {
+                client.disconnect()
+                mutableUiState.update { it.copy(poweringOffAddress = null) }
+            }
+        }
+    }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             mutableUiState.update { it.copy(isNetworkAvailable = true) }
@@ -206,6 +250,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectTv(device: TvDevice) {
+        powerOffJob?.cancel()
         if (mutableUiState.value.isConnectionInProgress) return
         reconnectJob?.cancel()
         mutableUiState.update {
@@ -234,6 +279,23 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         tvPreferences.writeDiscoveredDevices(devices)
         mutableUiState.update { it.copy(discoveredDevices = devices) }
+    }
+
+    fun updateTvMacAddress(device: TvDevice, macAddress: String) {
+        val devices = mutableUiState.value.discoveredDevices.map {
+            if (it.ipAddress == device.ipAddress) it.copy(macAddress = macAddress) else it
+        }
+        tvPreferences.writeDiscoveredDevices(devices)
+        mutableUiState.update { it.copy(discoveredDevices = devices) }
+    }
+
+    fun powerOnTv(device: TvDevice) {
+        if (device.ipAddress in mutableUiState.value.onlineTvAddresses ||
+            !device.macAddress.isValidMacAddress()
+        ) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { WakeOnLan.send(device.macAddress) }
+        }
     }
 
     fun forgetSavedTv() {

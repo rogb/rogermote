@@ -6,7 +6,14 @@ import org.junit.Test
 import com.rogbandroid.rogermote.viewmodel.RemoteUiState
 
 class SavedTvDevicesTest {
-    private val first = TvDevice("192.168.1.10", "Living room \"TV\"", "Q80R", "uuid:first", "Family Room TV")
+    private val first = TvDevice(
+        "192.168.1.10",
+        "Living room \"TV\"",
+        "Q80R",
+        "uuid:first",
+        "Family Room TV",
+        "AA:BB:CC:DD:EE:FF",
+    )
     private val second = TvDevice("192.168.1.11", "Bedroom TV")
 
     @Test

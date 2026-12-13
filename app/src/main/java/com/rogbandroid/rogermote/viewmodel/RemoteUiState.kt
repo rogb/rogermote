@@ -10,6 +10,7 @@ enum class RemotePage {
 }
 
 data class RemoteUiState(
+    val poweringOffAddress: String? = null,
     val ipAddress: String = "",
     val hasSavedConfiguration: Boolean = false,
     val connectionState: ConnectionState = ConnectionState.Disconnected,

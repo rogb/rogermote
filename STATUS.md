@@ -179,6 +179,9 @@ Samsung discovery uses standard SSDP/UPnP multicast at `239.255.255.250:1900`, l
 - 2026-10-07: Renamed the user-facing app and Samsung pairing identity to Mateymote while retaining the existing package/application ID. Added the `copyDebugApkAsMateymote` Gradle task, producing `mateymote-debug.apk`. Unit tests and packaging passed.
 - 2026-10-08: Tightened TV Setup spacing and reduced the Found TVs list height so the Haptic feedback text and controls remain visible while only the TV list scrolls. Unit tests and debug APK assembly passed.
 - 2026-10-08: Restored the user-facing app and Samsung pairing identity to Rogermote, and changed the packaged debug APK/task back to `rogermote-debug.apk` / `copyDebugApkAsRogermote`. Unit tests and packaging passed.
+- 2026-10-13: Added persisted per-TV MAC address entry, MAC validation, and an offline-only Power On button that sends a Wake-on-LAN packet when a valid MAC is present. Unit tests and debug APK assembly passed; Q80R Wake-on-LAN behavior remains pending physical verification.
+- 2026-10-13: Hardened Samsung authorization persistence. Normal reconnects no longer clear a rejected token or automatically start a new tokenless pairing prompt; the rejected token is retained and re-pairing requires the explicit Forget saved TV action. Pairing storage is now namespaced by the stable Rogermote app identity to isolate the earlier Mateymote rename. Unit tests and debug APK assembly passed.
+- 2026-10-17: Styled the enabled offline Power On button with green text and icon while retaining muted disabled styling.
 
 ## Important decisions
 
@@ -203,6 +206,24 @@ Samsung discovery uses standard SSDP/UPnP multicast at `239.255.255.250:1900`, l
 19. Power Off is isolated as a Samsung adapter mapping so it can be physically validated without coupling the UI to protocol strings.
 
 ## Known issues
+
+- 2026-12-06: MAC address input is now shown automatically for offline TVs without a valid MAC, alongside the existing explicit edit controls. This makes the required Wake-on-LAN setup directly accessible. APK build passed.
+
+- 2026-12-06: Online unconnected TVs now expose Power Off via a temporary authenticated client with a 45-second wait, busy indication and failure feedback. Existing connected TV uses the active client. Selection cancels pending power-off. Disabled wake controls show missing/invalid MAC or scanning reason. Multi-TV physical verification pending.
+
+- 2026-12-06: TV alias editing now requests focus and selects the existing alias on opening. Removing a TV requires confirmation with Cancel/Remove; scanning still prevents removal. Physical interaction verification pending.
+
+- 2026-12-06: Refined Setup to neutral TV/power button surfaces and thin grey borders, white labels, grey IP/model text, compact colored status labels, and colored power icons only. Cyan primary remote action retained. Visual confirmation pending.
+
+- 2026-12-06: Added connected-TV Power Off to Setup using the existing PowerOff command. Power controls use green/on and red/off accents; TV selection buttons use green online and red offline styling. Physical verification pending.
+
+- 2026-12-06: Online/connected Setup TV buttons now have a cyan tinted surface, stronger border and forward arrow. Connection status names the selected alias (friendly name/IP fallback), green when connected and red otherwise.
+
+- 2026-12-06: Simplified TV Setup with expandable manual connection, compact alias-first saved TV entries, per-entry editing, and a remaining-height scrolling list. Connected TV status now takes precedence over scan results. Physical layout verification pending.
+
+- 2026-12-01: Added pairing diagnostics: persisted encrypted-record baseline, request/loaded token equality, returned/supplied token equality, write/read-back verification, and address-change boolean. No tokens, token hashes, or IP addresses are logged. First read establishes a baseline; address changes include switching TVs. Capture next unexpected approval with tag:RogermoteSamsung.
+
+- 2026-12-01: Repeated approval remains user-reported. Fixed destructive token-read error handling (retain encrypted data and report error instead of deleting and pairing), serialized connect/disconnect with authorization processing, and invalidated old socket callbacks before teardown. Added token-presence-only diagnostics. No phone attached for reproducing startup prompts; daily behavior is not yet verified. Earlier claims of a confirmed root cause were premature.
 
 - Samsung's consumer remote-control WebSocket is undocumented; the candidate endpoint and behavior require Q80R confirmation.
 - Secure port 8002 is the only protocol attempted in Milestone 2. No cleartext fallback is implemented without evidence it is needed.

@@ -36,11 +36,12 @@ internal class SamsungRemoteClient(
 
     private var webSocket: WebSocket? = null
     private var httpClient: OkHttpClient? = null
-    private var connectionGeneration = 0
+    @Volatile private var connectionGeneration = 0
     private var currentIpAddress: String? = null
     private val pendingIconRequests = ArrayDeque<TvApplication>()
     private var activeIconRequest: TvApplication? = null
 
+    @Synchronized
     override fun connect(ipAddress: String) {
         val normalizedIpAddress = ipAddress.trim()
         if (currentIpAddress == normalizedIpAddress &&
@@ -54,28 +55,36 @@ internal class SamsungRemoteClient(
             return
         }
 
-        val savedToken = tokenStore.read(normalizedIpAddress)
+        val savedToken = try {
+            tokenStore.read(normalizedIpAddress)
+        } catch (_: Exception) {
+            mutableConnectionState.value = ConnectionState.ConnectionFailed(
+                "Saved authorization could not be read. Retry without forgetting the TV.",
+            )
+            Log.e(TAG, "Pairing read failed; retained stored authorization and skipped connection")
+            return
+        }
+        Log.d(TAG, "Connecting with saved authorization: ${savedToken != null}")
         startConnection(
             ipAddress = normalizedIpAddress,
             token = savedToken,
-            mayRetryWithoutToken = savedToken != null,
         )
     }
 
     private fun startConnection(
         ipAddress: String,
         token: String?,
-        mayRetryWithoutToken: Boolean,
     ) {
         currentIpAddress = ipAddress
-        disconnectCurrentSocket()
         val generation = ++connectionGeneration
+        disconnectCurrentSocket()
         mutableConnectionState.value = ConnectionState.Connecting
 
         val client = createTvOnlyHttpClient(ipAddress)
         val request = Request.Builder()
             .url(SamsungProtocol.remoteUrl(ipAddress, APP_NAME, token))
             .build()
+        Log.d(TAG, "Pairing diagnostic: request token matches loaded token: ${request.url.queryParameter("token") == token}")
 
         httpClient = client
         Log.d(TAG, "Opening Samsung TV remote connection")
@@ -85,11 +94,12 @@ internal class SamsungRemoteClient(
                 generation = generation,
                 ipAddress = ipAddress,
                 hasSavedToken = token != null,
-                mayRetryWithoutToken = mayRetryWithoutToken,
+                suppliedToken = token,
             ),
         )
     }
 
+    @Synchronized
     override fun disconnect() {
         connectionGeneration++
         disconnectCurrentSocket()
@@ -130,7 +140,7 @@ internal class SamsungRemoteClient(
         generation: Int,
         ipAddress: String,
         hasSavedToken: Boolean,
-        mayRetryWithoutToken: Boolean,
+        suppliedToken: String?,
     ) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (generation != connectionGeneration) return
@@ -143,12 +153,19 @@ internal class SamsungRemoteClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            synchronized(this@SamsungRemoteClient) {
             if (generation != connectionGeneration) return
 
             when (val event = SamsungProtocol.parseEvent(text)) {
                 is SamsungEvent.Connected -> {
+                    Log.d(TAG, "Authorization response includes token: ${event.token != null}")
                     event.token?.let { token ->
-                        val saved = runCatching { tokenStore.write(ipAddress, token) }.isSuccess
+                        Log.d(TAG, "Pairing diagnostic: returned token matches supplied token: ${suppliedToken?.let { it == token } ?: "no supplied token"}")
+                        val saved = runCatching {
+                            tokenStore.write(ipAddress, token)
+                            check(tokenStore.read(ipAddress) == token)
+                        }.isSuccess
+                        Log.d(TAG, "Pairing diagnostic: token write and read-back verified: $saved")
                         if (!saved) {
                             mutableConnectionState.value = ConnectionState.ConnectionFailed(
                                 "TV approval succeeded, but pairing could not be saved securely.",
@@ -163,12 +180,8 @@ internal class SamsungRemoteClient(
                     refreshApplications()
                 }
                 SamsungEvent.Unauthorized -> {
-                    if (mayRetryWithoutToken) {
-                        retryWithoutRejectedToken(ipAddress)
-                    } else {
-                        mutableConnectionState.value = ConnectionState.AuthorizationRejected
-                        Log.w(TAG, "Samsung TV authorization rejected")
-                    }
+                    mutableConnectionState.value = ConnectionState.AuthorizationRejected
+                    Log.w(TAG, "Samsung TV authorization rejected; stored pairing was retained")
                 }
                 is SamsungEvent.Applications -> {
                     mutableInstalledApplications.value = event.applications
@@ -199,6 +212,7 @@ internal class SamsungRemoteClient(
                 SamsungEvent.Invalid -> Log.w(TAG, "Ignored malformed Samsung TV response")
                 SamsungEvent.Other -> Log.d(TAG, "Received an unrelated Samsung TV event")
             }
+            }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -222,11 +236,7 @@ internal class SamsungRemoteClient(
             }
 
             val authorizationFailed = response?.code == 401 || response?.code == 403
-            if (authorizationFailed && mayRetryWithoutToken) {
-                response.close()
-                retryWithoutRejectedToken(ipAddress)
-                return
-            } else if (authorizationFailed) {
+            if (authorizationFailed) {
                 mutableConnectionState.value = ConnectionState.AuthorizationRejected
             } else {
                 mutableConnectionState.value = ConnectionState.ConnectionFailed(failureMessage(t))
@@ -301,16 +311,6 @@ internal class SamsungRemoteClient(
         runCatching {
             Base64.decode(substringAfter("base64,", this), Base64.DEFAULT).isNotEmpty()
         }.getOrDefault(false)
-
-    private fun retryWithoutRejectedToken(ipAddress: String) {
-        tokenStore.clear(ipAddress)
-        Log.w(TAG, "Stored Samsung authorization was rejected; requesting approval again")
-        startConnection(
-            ipAddress = ipAddress,
-            token = null,
-            mayRetryWithoutToken = false,
-        )
-    }
 
     private fun disconnectCurrentSocket() {
         webSocket?.close(NORMAL_CLOSURE, "User disconnected")

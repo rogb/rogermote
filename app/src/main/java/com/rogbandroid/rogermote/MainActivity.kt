@@ -61,6 +61,9 @@ fun RogermoteApp(viewModel: RemoteViewModel = viewModel()) {
             onSelectTv = viewModel::selectTv,
             onRemoveTv = viewModel::removeDiscoveredTv,
             onAliasChange = viewModel::updateTvAlias,
+            onMacAddressChange = viewModel::updateTvMacAddress,
+            onPowerOn = viewModel::powerOnTv,
+            onPowerOff = viewModel::powerOffTv,
             onHapticsEnabledChange = viewModel::setHapticsEnabled,
             onOpenRemote = viewModel::openRemote,
         )
@@ -89,6 +92,9 @@ fun RogermoteAppPreview() {
             onSelectTv = {},
             onRemoveTv = {},
             onAliasChange = { _, _ -> },
+            onMacAddressChange = { _, _ -> },
+            onPowerOn = {},
+            onPowerOff = {},
             onHapticsEnabledChange = {},
             onOpenRemote = {},
         )
